@@ -6,9 +6,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&family=Playfair+Display:wght@500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#fff7fa;--card:#fff;--ink:#2a1620;--soft:#7a5868;--hair:#f1dce5;--acc:#d6407a;--hi:#ffe4ee;--ok:#1f9d6b;--bad:#d12e5f;--grad:linear-gradient(135deg,#ee6fa0,#c2275f)}
+:root{--bg:#fff7fa;--card:#fff;--ink:#2a1620;--soft:#7a5868;--hair:#f1dce5;--acc:#d6407a;--hi:#ffe4ee;--ok:#1f9d6b;--warn:#d98a1c;--bad:#d12e5f;--grad:linear-gradient(135deg,#ee6fa0,#c2275f)}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--ink);font:15px/1.5 Montserrat,system-ui,sans-serif;padding-bottom:110px}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Montserrat,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding-bottom:110px}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 header{padding:calc(22px + env(safe-area-inset-top,0px)) 20px 18px;text-align:center;background:radial-gradient(ellipse at 50% 0,var(--hi),transparent 75%)}
 header h1{font:700 1.6rem/1.2 "Playfair Display",Georgia,serif}
@@ -22,6 +22,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .btn{display:block;width:100%;padding:1em 1.4em;border-radius:999px;background:var(--grad);color:#fff;font-weight:600;font-size:.8rem;letter-spacing:.16em;text-transform:uppercase;text-align:center}
 .btn[disabled]{opacity:.5;pointer-events:none}
 .btn.line{background:none;border:1px solid var(--acc);color:var(--acc)}
+.btn.sm{display:inline-block;width:auto;padding:.6em 1.2em;font-size:.68rem;margin:6px 6px 0 0}
 .err{color:var(--bad);font-weight:600;font-size:.85rem;margin:10px 0;min-height:1.2em}
 .info{background:var(--hi);border-radius:14px;padding:14px 16px;margin-bottom:14px}
 .info b{font:700 1.15rem "Playfair Display",Georgia,serif;display:block}
@@ -39,60 +40,170 @@ h2{font:700 1.15rem "Playfair Display",Georgia,serif;margin:20px 0 2px}
 .item small{display:block;color:var(--soft);font-size:.78rem;line-height:1.35}
 .tick{width:26px;height:26px;border-radius:50%;border:2px solid var(--hair);display:grid;place-items:center;color:#fff;font-size:.9rem}
 .item.on .tick{background:var(--acc);border-color:var(--acc)}
-.dock{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.96);border-top:1px solid var(--hair);backdrop-filter:blur(8px)}
+.dock{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.96);border-top:1px solid var(--hair)}
 .dock div{max-width:620px;margin:0 auto}
 .dock small{display:block;text-align:center;color:var(--soft);font-size:.74rem;margin-bottom:6px;min-height:1.1em}
 .done{text-align:center;padding:26px 18px}
 .done .big{width:78px;height:78px;border-radius:50%;background:var(--ok);color:#fff;font-size:2.6rem;display:grid;place-items:center;margin:0 auto 12px}
+.done .big.wait{background:var(--warn);font-size:2.2rem}
 .done .ref{font:700 2.2rem "Playfair Display",Georgia,serif;letter-spacing:.08em;color:var(--acc)}
 .done ul{list-style:none;margin:12px 0;color:var(--soft)}
 .pill{display:inline-block;padding:.25em 1em;border-radius:999px;font-size:.72rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;background:var(--hi);color:var(--acc)}
 .pill.ok{background:rgba(31,157,107,.15);color:var(--ok)}
 .pill.bad{background:rgba(209,46,95,.15);color:var(--bad)}
+.pill.warn{background:rgba(217,138,28,.18);color:var(--warn)}
+#net{position:sticky;top:0;z-index:20;background:var(--warn);color:#fff;text-align:center;font-size:.78rem;font-weight:600;padding:8px 12px}
+.q{border-left:5px solid var(--warn)}
+.q.sent{border-left-color:var(--ok)}.q.failed{border-left-color:var(--bad)}
+.q b{display:block}.q small{display:block;color:var(--soft);font-size:.76rem}
 [hidden]{display:none!important}
 </style></head><body>
+<div id="net" hidden>No internet right now. You can still choose your food. It is saved on your phone and sent automatically when the signal returns.</div>
 <header><h1 id="title">Order your food</h1><p id="sub"></p></header>
-<main id="app"><div class="card" style="text-align:center">Loading…</div></main>
+<main><div id="qbox"></div><div id="app"><div class="card" style="text-align:center">Loading…</div></div></main>
 <div class="dock" id="dock" hidden><div><small id="dockInfo"></small><button class="btn" id="dockBtn" type="button">Place my order</button></div></div>
+<noscript><p style="padding:20px;text-align:center">Please turn on JavaScript to order your food.</p></noscript>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
-/* ===== SETTINGS: same two values as ticket.html (the public "anon" key only) ===== */
+/* =====================================================================
+   Food ordering page (guest side), hardened for 1000+ guests and bad networks.
+   - no third-party JS library: talks to Supabase with plain fetch (fewer things to fail)
+   - every request has a timeout; reads retry with exponential backoff + random jitter
+   - the menu and table info are cached on the phone (works when the signal is gone)
+   - a service worker (food-sw.js) saves the page itself so it opens with no internet
+   - orders made offline are saved on the phone and sent automatically, spread out with jitter
+   - an order whose answer was lost is never re-sent blindly: the guest is asked first
+   ===================================================================== */
 const SB_URL = 'https://wwxqphxhdrhcusvjffka.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eHFwaHhoZHJoY3VzdmpmZmthIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM2MDMxMTYsImV4cCI6MjEwOTE3OTExNn0.Ltw3iL2EeX3E-utG66gRE2r-MtBeNQ1IJEhpy4mY730';
 
+const MENU_FRESH_MS = 60000;      // a menu younger than this is used without asking the server (cuts load a lot)
+const MENU_MAX_AGE_MS = 12 * 3600000; // an older saved menu is still used if the network is down
+const API = SB_URL.replace(/\/$/, '') + '/rest/v1/rpc/';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const jit = (base, spread) => base + Math.random() * spread;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const LS = {
+  get(k) { try { const v = localStorage.getItem(k); return v === null ? null : JSON.parse(v); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+};
 const qs = new URLSearchParams(location.search);
 const slug = (qs.get('e') || '').trim();
 const photo = p => p ? SB_URL.replace(/\/$/, '') + '/storage/v1/object/public/food-photos/' + String(p).split('/').map(encodeURIComponent).join('/') : '';
 const app = $('#app'), dock = $('#dock');
-let sb, menu = null, tbl = null, name = '', tableNo = '', picked = new Map(), busy = false, pollTimer = 0;
+let menu = null, tbl = null, name = '', tableNo = '', picked = new Map(), busy = false, pollTimer = 0, curStep = '', waitingId = null, Q = [];
 
 function fail(t) { dock.hidden = true; app.innerHTML = '<div class="card" style="text-align:center">' + esc(t) + '</div>'; }
 
+/* ---------- network layer ---------- */
+function backoff(attempt, retryAfter) {
+  const ra = +retryAfter;
+  if (ra > 0 && ra < 30) return ra * 1000 + Math.random() * 500;
+  return Math.min(8000, 500 * Math.pow(2, attempt)) * (0.6 + Math.random() * 0.8);
+}
+async function rpc(fn, args, o) {
+  o = o || {};
+  const timeout = o.timeout || 10000, retries = o.retries || 0;
+  let last;
+  for (let a = 0; a <= retries; a++) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const res = await fetch(API + fn, {
+        method: 'POST', cache: 'no-store', signal: ctl.signal,
+        headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(args || {})
+      });
+      clearTimeout(t);
+      if (res.ok) { const txt = await res.text(); return txt ? JSON.parse(txt) : null; }
+      let body = {}; try { body = await res.json(); } catch (e) { /* not json */ }
+      const err = new Error(body.message || ('Server answered ' + res.status));
+      err.server = true; err.status = res.status;
+      if ((res.status === 429 || res.status >= 500) && a < retries) { last = err; await sleep(backoff(a, res.headers.get('retry-after'))); continue; }
+      throw err;
+    } catch (e) {
+      clearTimeout(t);
+      if (e.server) throw e;                         // a real answer from the server: do not retry here
+      last = e;
+      if (a < retries) { await sleep(backoff(a)); continue; }
+      throw e;                                       // network error or timeout (AbortError)
+    }
+  }
+  throw last;
+}
+
+/* ---------- online banner ---------- */
+function netBanner() { $('#net').hidden = navigator.onLine !== false; }
+window.addEventListener('online', () => { netBanner(); setTimeout(flush, jit(300, 4000)); refreshMenu(); });   // jitter: avoid 1000 phones reconnecting in the same second
+window.addEventListener('offline', netBanner);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { netBanner(); flush(); } });
+window.addEventListener('beforeunload', e => { if (Q.some(x => x.state === 'queued' || x.state === 'unsure')) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('unhandledrejection', e => { try { console.warn('Unhandled:', e.reason); } catch (x) { /* ignore */ } });
+
+/* ---------- saved menu and tables ---------- */
+const MK = () => 'fo-menu-v2-' + slug, TK = n => 'fo-tbl-v2-' + slug + '-' + n;
+function readMenu() { const c = LS.get(MK()); return c && c.data && c.data.ok && Date.now() - c.t < MENU_MAX_AGE_MS ? c : null; }
+function applyHeader() { $('#title').textContent = menu.title || 'Order your food'; $('#sub').textContent = menu.welcome || 'Choose your meal'; }
+let refreshing = false;
+async function refreshMenu() {
+  if (refreshing || !slug || navigator.onLine === false) return false;
+  refreshing = true;
+  try {
+    const data = await rpc('food_public_menu', { p_slug: slug }, { timeout: 9000, retries: 2 });
+    if (data && data.ok) {
+      const wasOpen = menu && menu.open;
+      menu = data; LS.set(MK(), { t: Date.now(), data }); applyHeader();
+      if (curStep === 'who' && !wasOpen && menu.open) stepWho();
+      return true;
+    }
+  } catch (e) { /* keep what we have */ }
+  finally { refreshing = false; }
+  return false;
+}
+
+/* ---------- start ---------- */
 async function start() {
   if (!slug) return fail('This link is not complete. Please scan the QR code again.');
-  if (!window.supabase) return fail('The page could not load. Check your internet and try again.');
-  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('food-sw.js?v=1').catch(() => {}));
+  }
+  netBanner(); loadQ(); renderQ();
+  const c = readMenu();
+  if (c) {
+    menu = c.data; applyHeader();
+    if (Date.now() - c.t > MENU_FRESH_MS) setTimeout(refreshMenu, jit(200, 1500));   // refresh quietly in the background
+    stepWho(); flush();
+    return;
+  }
+  loadFirst(0);
+}
+async function loadFirst(n) {
+  app.innerHTML = '<div class="card" style="text-align:center">' + (n ? 'Still trying to reach the menu… (attempt ' + (n + 1) + ')' : 'Loading…') + '</div>';
   try {
-    const { data, error } = await sb.rpc('food_public_menu', { p_slug: slug });
-    if (error) throw error;
+    const data = await rpc('food_public_menu', { p_slug: slug }, { timeout: 9000, retries: 2 });
     if (!data || !data.ok) return fail('We could not find this event. Please scan the QR code again.');
-    menu = data;
-  } catch (e) { return fail('We could not load the menu. Check your internet and refresh.'); }
-  $('#title').textContent = menu.title || 'Order your food';
-  $('#sub').textContent = menu.welcome || 'Choose your meal';
-  const t = parseInt(qs.get('t'), 10);
-  tableNo = t > 0 ? String(t) : '';
-  stepWho();
+    menu = data; LS.set(MK(), { t: Date.now(), data }); applyHeader(); stepWho(); flush();
+  } catch (e) {
+    app.innerHTML = '<div class="card" style="text-align:center"><b>We cannot reach the menu yet.</b><p class="hint" style="margin-top:6px">Your signal may be weak. We keep trying by ourselves.</p><button class="btn line" id="retry" type="button" style="margin-top:8px">Try now</button></div>';
+    let go = false; const again = () => { if (go) return; go = true; loadFirst(n + 1); };
+    $('#retry').onclick = again; setTimeout(again, jit(4000, 4000) * Math.min(3, 1 + n * 0.3));
+  }
 }
 
 /* ---------- step 1: table number and name ---------- */
 function stepWho(err) {
-  dock.hidden = true; picked = new Map();
-  if (!menu.open) { app.innerHTML = '<div class="card" style="text-align:center"><b>Food ordering is not open yet.</b><p class="hint" style="margin-top:6px">Please check again a little later.</p></div>'; return; }
+  curStep = 'who'; dock.hidden = true; picked = new Map(); clearTimeout(pollTimer);
+  if (!menu.open) {
+    app.innerHTML = '<div class="card" style="text-align:center"><b>Food ordering is not open yet.</b><p class="hint" style="margin-top:6px">Please check again a little later. This page checks by itself.</p><button class="btn line" id="chk" type="button" style="margin-top:8px">Check now</button></div>';
+    $('#chk').onclick = async () => { await refreshMenu(); if (menu.open) stepWho(); };
+    clearTimeout(stepWho.t); stepWho.t = setTimeout(async () => { if (curStep === 'who' && !menu.open) { await refreshMenu(); } }, jit(20000, 15000));
+    return;
+  }
   if (!menu.items.length) { app.innerHTML = '<div class="card" style="text-align:center">The menu is not ready yet. Please check again soon.</div>'; return; }
+  const t = parseInt(qs.get('t'), 10);
+  if (!tableNo && t > 0) tableNo = String(t);
   app.innerHTML = `<form class="card" id="who">
     <div class="field"><label for="tn">Your table number</label><input id="tn" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="e.g. 7" value="${esc(tableNo)}" required></div>
     <div class="field"><label for="nm">Your name</label><input id="nm" maxlength="60" autocomplete="name" placeholder="Your full name" value="${esc(name)}" required></div>
@@ -100,29 +211,36 @@ function stepWho(err) {
     <button class="btn" type="submit">Continue</button></form>`;
   $('#who').onsubmit = async e => {
     e.preventDefault();
-    const n = parseInt($('#tn').value, 10), nm = $('#nm').value.trim();
+    const n = parseInt($('#tn').value, 10), nm = $('#nm').value.trim().replace(/\s+/g, ' ');
     if (!(n > 0)) return ($('#err').textContent = 'Please type your table number.');
     if (nm.length < 2) return ($('#err').textContent = 'Please type your name.');
-    const b = e.target.querySelector('button'); b.disabled = true; $('#err').textContent = '';
+    const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…'; $('#err').textContent = '';
+    name = nm; tableNo = String(n);
     try {
-      const { data, error } = await sb.rpc('food_public_table', { p_slug: slug, p_no: n });
-      if (error) throw error;
-      if (!data || !data.ok) { $('#err').textContent = (data && data.message) || 'We could not find that table.'; b.disabled = false; return; }
-      tbl = data; tableNo = String(n); name = nm;
+      const data = await rpc('food_public_table', { p_slug: slug, p_no: n }, { timeout: 8000, retries: 2 });
+      if (!data || !data.ok) { $('#err').textContent = (data && data.message) || 'We could not find that table.'; b.disabled = false; b.textContent = 'Continue'; return; }
+      tbl = data; LS.set(TK(n), { t: Date.now(), data });
       if (!data.open) { menu.open = false; return stepWho(); }
       stepMenu();
-    } catch (x) { $('#err').textContent = 'No connection. Please try again.'; b.disabled = false; }
+    } catch (x) {
+      if (x.server && x.status < 500 && x.status !== 429) { $('#err').textContent = x.message; b.disabled = false; b.textContent = 'Continue'; return; }
+      const c = LS.get(TK(n));                                   // no signal: use what we saw before, or carry on unchecked
+      tbl = c && c.data ? Object.assign({}, c.data, { stale: true }) : { ok: true, table_name: 'Table ' + n, side: '', vendor: '', used: 0, cap: 0, unchecked: true };
+      stepMenu();
+    }
   };
 }
 
 /* ---------- step 2: choose food ---------- */
 const tableCard = () => {
+  if (tbl.unchecked) return `<div class="info"><b>${esc(tbl.table_name)}</b><span>We could not check your table (no signal). Your order will be checked when it is sent.</span></div>`;
   const left = Math.max(0, tbl.cap - tbl.used), pct = tbl.cap ? Math.min(100, Math.round(tbl.used / tbl.cap * 100)) : 0;
   return `<div class="info"><b>${esc(tbl.table_name)}</b><span>${[tbl.side, tbl.vendor ? 'Served by ' + tbl.vendor : ''].filter(Boolean).map(esc).join(' · ')}</span>
-    <div class="bar"><i style="width:${pct}%"></i></div><span>${tbl.used} of ${tbl.cap} plates ordered · ${left} left</span></div>`;
+    <div class="bar"><i style="width:${pct}%"></i></div><span>${tbl.used} of ${tbl.cap} plates ordered · ${left} left${tbl.stale ? ' (saved figure)' : ''}</span></div>`;
 };
 function stepMenu(err) {
-  if (tbl.used >= tbl.cap) {
+  curStep = 'menu';
+  if (!tbl.unchecked && tbl.cap && tbl.used >= tbl.cap) {
     dock.hidden = true;
     app.innerHTML = tableCard() + '<div class="card" style="text-align:center"><b>All plates for this table are ordered.</b><p class="hint" style="margin-top:6px">Please ask an usher if you need help.</p></div><button class="btn line" id="back" type="button">Use another table</button>';
     $('#back').onclick = () => stepWho(); return;
@@ -130,12 +248,13 @@ function stepMenu(err) {
   const cats = menu.categories.map(c => ({ c, items: menu.items.filter(i => i.cat === c.id) })).filter(x => x.items.length);
   const known = new Set(menu.categories.map(c => c.id)), other = menu.items.filter(i => !known.has(i.cat));
   if (other.length) cats.push({ c: { id: '', name: 'Other', max: 1 }, items: other });
+  const note = ($('#note') || {}).value || '';
   app.innerHTML = tableCard() + `<p class="hint">Hello <b>${esc(name)}</b>, choose your meal below.</p>` +
     cats.map(({ c, items }) => `<h2>${esc(c.name)}</h2><p class="hint">${c.req ? '<b>Required.</b> ' : ''}Pick ${c.max > 1 ? 'up to ' + c.max : '1'}</p>` +
       items.map(i => `<button type="button" class="item" data-id="${esc(i.id)}" data-cat="${esc(i.cat)}" data-max="${c.max || 1}">
-        <span class="ph">${i.photo ? `<img loading="lazy" alt="" src="${esc(photo(i.photo))}" onerror="this.remove()">` : '\u{1F37D}'}</span>
+        <span class="ph">${i.photo ? `<img loading="lazy" decoding="async" width="84" height="84" alt="" src="${esc(photo(i.photo))}" onerror="this.remove()">` : '\u{1F37D}'}</span>
         <span><b>${esc(i.name)}</b>${i.desc ? `<small>${esc(i.desc)}</small>` : ''}</span><span class="tick">\u2713</span></button>`).join('')).join('') +
-    `<div class="card" style="margin-top:16px"><label for="note">Note for the kitchen (optional)</label><textarea id="note" rows="2" maxlength="200" placeholder="e.g. no pepper"></textarea></div>
+    `<div class="card" style="margin-top:16px"><label for="note">Note for the kitchen (optional)</label><textarea id="note" rows="2" maxlength="200" placeholder="e.g. no pepper">${esc(note)}</textarea></div>
      <div class="err" id="err">${esc(err || '')}</div><button class="btn line" id="back" type="button" style="margin-bottom:10px">Change table or name</button>`;
   $('#back').onclick = () => stepWho();
   app.querySelectorAll('.item').forEach(b => b.onclick = () => toggle(b));
@@ -157,47 +276,159 @@ function sync() {
   $('#dockBtn').disabled = busy || !picked.size;
 }
 
+/* ---------- orders saved on this phone (the queue) ---------- */
+const QK = () => 'fo-q-v2-' + slug;
+function loadQ() { const a = LS.get(QK()); Q = Array.isArray(a) ? a : []; }
+function saveQ() {
+  const now = Date.now();
+  Q = Q.filter(e => !(e.state === 'sent' && now - e.at > 6 * 3600000) && !(e.dismissed && e.state !== 'queued' && e.state !== 'unsure')).slice(-30);
+  LS.set(QK(), Q);
+}
+const itemNames = ids => ids.map(id => { const i = menu && menu.items.find(x => x.id === id); return i ? i.name : 'Item'; });
+
+/* one attempt to send one saved order. Returns: sent | rejected | queued | unsure */
+async function attempt(e) {
+  if (navigator.onLine === false) { e.state = 'queued'; saveQ(); return 'queued'; }
+  e.state = 'sending'; e.tries = (e.tries || 0) + 1; saveQ();
+  try {
+    const d = await rpc('food_public_order', { p_slug: e.slug, p_no: e.no, p_name: e.name, p_items: e.items, p_note: e.note }, { timeout: 15000, retries: 0 });
+    if (d && d.ok) { e.state = 'sent'; e.res = d; e.msg = ''; saveQ(); return 'sent'; }
+    e.state = 'failed'; e.code = (d && d.error) || ''; e.msg = (d && d.message) || 'We could not place your order.'; saveQ(); return 'rejected';
+  } catch (err) {
+    if (err.server) {
+      if (err.status === 504 || err.status === 408) e.state = 'unsure';          // the server may have finished it
+      else if (err.status === 429 || err.status >= 500) e.state = 'queued';      // busy: try again later
+      else { e.state = 'failed'; e.msg = err.message || 'We could not place your order.'; }
+    } else if (err.name === 'AbortError') e.state = 'unsure';                    // we sent it but got no answer: it may exist
+    else e.state = 'queued';                                                     // could not connect at all: it never left the phone
+    saveQ(); return e.state === 'failed' ? 'rejected' : e.state;
+  }
+}
+/* an order with a lost answer: look at the table's plate count before deciding anything */
+async function resolveUnsure(e) {
+  try {
+    const t = await rpc('food_public_table', { p_slug: e.slug, p_no: e.no }, { timeout: 8000, retries: 1 });
+    if (t && t.ok && t.used > (e.usedBefore || 0)) { e.state = 'probable'; saveQ(); return 'probable'; }
+    e.state = 'queued'; saveQ(); return 'resend';
+  } catch (x) { return 'wait'; }
+}
+
+let flushing = false, flushFails = 0, flushTimer = 0;
+async function flush() {
+  clearTimeout(flushTimer);
+  if (flushing || navigator.onLine === false) return schedule();
+  const todo = Q.filter(e => e.state === 'queued' || e.state === 'unsure');
+  if (!todo.length) { flushFails = 0; return; }
+  flushing = true; let stuck = false;
+  try {
+    for (const e of todo) {
+      if (e.state === 'unsure') { const r = await resolveUnsure(e); if (r === 'wait') { stuck = true; break; } if (r === 'probable') continue; }
+      const r = await attempt(e);
+      if (r === 'queued' || r === 'unsure') { stuck = true; break; }
+    }
+  } finally { flushing = false; }
+  flushFails = stuck ? flushFails + 1 : 0;
+  renderQ(); schedule();
+}
+function schedule() {
+  clearTimeout(flushTimer);
+  if (!Q.some(e => e.state === 'queued' || e.state === 'unsure')) return;
+  flushTimer = setTimeout(flush, Math.min(60000, 8000 * Math.pow(1.5, flushFails)) * (0.7 + Math.random() * 0.6));
+}
+
+/* cards showing orders that are not finished (or just finished) on this phone */
+function entryCard(e, big) {
+  const names = e.names || itemNames(e.items);
+  const list = '<small>' + names.map(esc).join(' · ') + '</small>';
+  const head = '<b>' + esc(e.tableName || 'Table ' + e.no) + ' · ' + esc(e.name) + '</b>';
+  if (e.state === 'sent') return `<div class="card q sent">${head}${list}<small>Sent. Reference <b style="display:inline;color:var(--acc)">${esc(e.res && e.res.ref)}</b></small></div>`;
+  if (e.state === 'failed') return `<div class="card q failed">${head}${list}<small style="color:var(--bad);font-weight:600">${esc(e.msg)}</small><button class="btn sm line" data-qa="dismiss" data-id="${esc(e.id)}" type="button">OK</button></div>`;
+  if (e.state === 'probable') return `<div class="card q">${head}${list}<small>It looks like this order went through, but we did not get the confirmation. Ask an usher to check before you send it again.</small><button class="btn sm line" data-qa="resend" data-id="${esc(e.id)}" type="button">Send again</button><button class="btn sm line" data-qa="dismiss" data-id="${esc(e.id)}" type="button">It is fine</button></div>`;
+  if (e.state === 'unsure') return `<div class="card q">${head}${list}<small>Confirming with the kitchen… please keep this page open.</small></div>`;
+  return `<div class="card q">${head}${list}<small>${navigator.onLine === false ? 'No signal. ' : 'Waiting for the connection. '}Saved on your phone and sent automatically. Keep this page open.</small><button class="btn sm line" data-qa="now" data-id="${esc(e.id)}" type="button">Try now</button><button class="btn sm line" data-qa="cancel" data-id="${esc(e.id)}" type="button">Cancel this order</button></div>`;
+}
+function renderQ() {
+  const rows = Q.filter(e => e.id !== waitingId && !e.dismissed && (e.state !== 'sent' || Date.now() - e.at < 2 * 3600000));
+  $('#qbox').innerHTML = rows.map(e => entryCard(e)).join('');
+  if (waitingId) {
+    const e = Q.find(x => x.id === waitingId);
+    if (e && (e.state === 'sent')) { waitingId = null; return done(e.res); }
+    if (e && e.state === 'failed') { waitingId = null; e.dismissed = true; saveQ(); if (e.code === 'closed') { menu.open = false; return stepWho(); } return stepMenu(e.msg); }
+    if (e && curStep === 'waiting') showWaiting(e);
+  }
+}
+$('#qbox').addEventListener('click', onQAction);
+function onQAction(ev) {
+  const b = ev.target.closest('[data-qa]'); if (!b) return;
+  const e = Q.find(x => x.id === b.dataset.id); if (!e) return;
+  const a = b.dataset.qa;
+  if (a === 'dismiss') { e.dismissed = true; saveQ(); }
+  else if (a === 'cancel') { if (confirm('Cancel this order? It has not been sent yet.')) { Q = Q.filter(x => x !== e); saveQ(); } }
+  else if (a === 'resend') { e.state = 'queued'; e.usedBefore = 1e9; saveQ(); flush(); }
+  else if (a === 'now') { flushFails = 0; flush(); }
+  renderQ();
+}
+function showWaiting(e) {
+  curStep = 'waiting'; dock.hidden = true;
+  app.innerHTML = `<div class="card done"><div class="big wait">\u23F3</div><b style="font-size:1.1rem">Your order is saved, ${esc(name.split(' ')[0] || '')}.</b>
+    <p class="hint" style="margin-top:8px">${e.state === 'unsure' ? 'We are confirming it with the kitchen. Please keep this page open.' : 'It will be sent by itself when the signal is good. Keep this page open (you can lock your phone).'}</p>
+    <ul>${(e.names || itemNames(e.items)).map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>
+    ${e.state === 'queued' ? '<button class="btn line" id="nowBtn" type="button" style="margin-bottom:10px">Try to send now</button>' : ''}
+    <button class="btn line" id="again2" type="button">Order for another guest at this table</button>`;
+  const nb = $('#nowBtn'); if (nb) nb.onclick = () => { flushFails = 0; flush(); };
+  $('#again2').onclick = () => { waitingId = null; name = ''; stepWho(); renderQ(); };
+}
+
 /* ---------- step 3: send ---------- */
 async function send() {
   if (busy || !picked.size) return;
+  const items = [...picked.keys()], note = (($('#note') || {}).value || '').trim();
+  const fp = [tableNo, name.toLowerCase(), items.slice().sort().join(',')].join('|');
+  const dupe = Q.find(x => x.fp === fp && x.state !== 'failed' && Date.now() - x.at < 120000);
+  if (dupe && !confirm('You already sent this same order a moment ago. Send it again?')) return;
   busy = true; sync(); $('#dockBtn').textContent = 'Sending…';
-  try {
-    const { data, error } = await sb.rpc('food_public_order', { p_slug: slug, p_no: +tableNo, p_name: name, p_items: [...picked.keys()], p_note: ($('#note') || {}).value || '' });
-    if (error) throw error;
-    if (!data || !data.ok) {
-      const m = (data && data.message) || 'We could not place your order.';
-      if (data && (data.error === 'full' || data.error === 'closed')) { try { const t = await sb.rpc('food_public_table', { p_slug: slug, p_no: +tableNo }); if (t.data && t.data.ok) tbl = t.data; } catch (e) { /* keep old */ } }
-      busy = false; $('#dockBtn').textContent = 'Place my order';
-      if (data && data.error === 'closed') { menu.open = false; return stepWho(); }
-      return stepMenu(m);
-    }
-    busy = false; $('#dockBtn').textContent = 'Place my order';
-    done(data);
-  } catch (e) { busy = false; $('#dockBtn').textContent = 'Place my order'; sync(); const x = $('#err'); if (x) x.textContent = 'No connection. Please try again. Your choices are kept.'; }
+  const e = { id: uid(), slug, no: +tableNo, name, items, names: itemNames(items), note, at: Date.now(), state: 'queued', usedBefore: tbl.used || 0, tableName: tbl.table_name, fp };
+  Q.push(e); saveQ();                                   // saved first, so a closed tab or crash never loses it
+  const r = await attempt(e);
+  busy = false; $('#dockBtn').textContent = 'Place my order';
+  if (r === 'sent') { e.dismissed = true; saveQ(); return done(e.res); }
+  if (r === 'rejected') {
+    e.dismissed = true; saveQ();
+    if (e.code === 'full' || e.code === 'closed') { try { const t = await rpc('food_public_table', { p_slug: slug, p_no: +tableNo }, { timeout: 8000, retries: 1 }); if (t && t.ok) tbl = t; } catch (x) { /* keep old */ } }
+    if (e.code === 'closed') { menu.open = false; return stepWho(); }
+    sync(); return stepMenu(e.msg);
+  }
+  waitingId = e.id; showWaiting(e); renderQ(); schedule();   // queued or unsure: saved, will be sent by itself
 }
 function done(o) {
-  dock.hidden = true; clearTimeout(pollTimer);
-  app.innerHTML = `<div class="card done"><div class="big">\u2713</div><b style="font-size:1.1rem">Order received, ${esc(name.split(' ')[0])}!</b>
-    <div class="ref">${esc(o.ref)}</div><ul>${o.items.map(i => `<li>${esc(i.name)}</li>`).join('')}</ul>
+  curStep = 'done'; dock.hidden = true; clearTimeout(pollTimer);
+  const first = (name.split(' ')[0]) || '';
+  app.innerHTML = `<div class="card done"><div class="big">\u2713</div><b style="font-size:1.1rem">Order received${first ? ', ' + esc(first) : ''}!</b>
+    <div class="ref">${esc(o.ref)}</div><ul>${(o.items || []).map(i => `<li>${esc(i.name)}</li>`).join('')}</ul>
     <p>${esc(o.table_name)}${o.vendor ? ' · Served by ' + esc(o.vendor) : ''}</p><p style="margin:12px 0"><span class="pill" id="st">Sent to the kitchen</span></p>
     <p class="hint">Keep this reference. Your food will be brought to your table.</p></div>
     <button class="btn line" id="again" type="button">Order for another guest at this table</button>`;
   $('#again').onclick = async () => {
     clearTimeout(pollTimer); name = '';
-    try { const t = await sb.rpc('food_public_table', { p_slug: slug, p_no: +tableNo }); if (t.data && t.data.ok) tbl = t.data; } catch (e) { /* keep old */ }
+    try { const t = await rpc('food_public_table', { p_slug: slug, p_no: +tableNo }, { timeout: 8000, retries: 1 }); if (t && t.ok) tbl = t; } catch (e) { /* keep old */ }
     stepWho();
   };
   const L = { new: ['Sent to the kitchen', ''], preparing: ['Being prepared', ''], served: ['Served. Enjoy!', 'ok'], cancelled: ['Cancelled', 'bad'] };
+  let n = 0;
   const check = async () => {
+    if (curStep !== 'done' || n++ > 360) return;
+    if (document.hidden || navigator.onLine === false) { pollTimer = setTimeout(check, jit(20000, 10000)); return; }   // no requests while the screen is off
     try {
-      const { data } = await sb.rpc('food_public_status', { p_slug: slug, p_ref: o.ref });
-      const el = $('#st'); if (!el || !data || !data.ok) return;
-      const s = L[data.status] || L.new; el.textContent = s[0]; el.className = 'pill ' + s[1];
-      if (data.status === 'served' || data.status === 'cancelled') return;
-    } catch (e) { /* try again */ }
-    pollTimer = setTimeout(check, 15000);
+      const data = await rpc('food_public_status', { p_slug: slug, p_ref: o.ref }, { timeout: 8000, retries: 0 });
+      const el = $('#st'); if (!el) return;
+      if (data && data.ok) {
+        const s = L[data.status] || L.new; el.textContent = s[0]; el.className = 'pill ' + s[1];
+        if (data.status === 'served' || data.status === 'cancelled') return;
+      }
+    } catch (e) { /* try again later */ }
+    pollTimer = setTimeout(check, Math.min(90000, 30000 + n * 2000) * (0.8 + Math.random() * 0.5));   // 30 s growing to 90 s, spread out
   };
-  pollTimer = setTimeout(check, 15000);
+  pollTimer = setTimeout(check, jit(25000, 15000));
 }
 start();
 </script></body></html>
