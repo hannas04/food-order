@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><title>Waiter orders</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&family=Playfair+Display:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff7fa;--card:#fff;--ink:#2a1620;--soft:#7a5868;--hair:#f1dce5;--acc:#d6407a;--hi:#ffe4ee;--ok:#1f9d6b;--warn:#d98a1c;--bad:#d12e5f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Montserrat,system-ui,Arial,sans-serif;padding-bottom:40px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+header{padding:calc(18px + env(safe-area-inset-top,0px)) 16px 14px;text-align:center;background:radial-gradient(ellipse at 50% 0,var(--hi),transparent 75%)}
+header h1{font:700 1.4rem "Playfair Display",Georgia,serif}header p{color:var(--soft);font-size:.82rem}
+main{max-width:640px;margin:0 auto;padding:0 14px}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.sum div{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:10px;text-align:center}
+.sum b{display:block;font:700 1.6rem "Playfair Display",Georgia,serif}.sum small{font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+.sum .hl b{color:var(--acc)}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{flex:1;padding:.7em;border-radius:999px;border:1px solid var(--hair);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;font-weight:600;background:var(--card)}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tb{background:var(--card);border:1px solid var(--hair);border-radius:14px;margin-bottom:12px;overflow:hidden}
+.th{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 14px;background:var(--hi);font-weight:600}
+.th small{color:var(--soft);font-weight:500}
+.o{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:12px 14px;border-top:1px solid var(--hair)}
+.o.done{opacity:.55}.o.new{background:#fff8e6}
+.o .sn{font-weight:700;color:var(--acc)}
+.o small{display:block;color:var(--soft);font-size:.78rem}
+.o .nm{font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.pill{display:inline-block;padding:.2em .8em;border-radius:999px;font-size:.66rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;background:var(--hi);color:var(--acc)}
+.pill.ok{background:rgba(31,157,107,.15);color:var(--ok)}.pill.bad{background:rgba(209,46,95,.15);color:var(--bad)}.pill.warn{background:rgba(217,138,28,.18);color:var(--warn)}
+.go{padding:.7em 1.3em;border-radius:999px;background:var(--ok);color:#fff;font-weight:600;font-size:.74rem;letter-spacing:.08em;text-transform:uppercase}
+.go.undo{background:none;border:1px solid var(--soft);color:var(--soft)}
+.wait{padding:10px 14px;border-top:1px solid var(--hair);font-size:.78rem;color:var(--soft)}
+.msg{text-align:center;padding:30px 16px;color:var(--soft)}.err{color:var(--bad);font-weight:600;text-align:center;font-size:.8rem;min-height:1.2em;margin-bottom:8px}
+#net{background:var(--warn);color:#fff;text-align:center;font-size:.76rem;font-weight:600;padding:6px}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="net" hidden>No signal. Showing the last orders. It will update by itself.</div>
+<header><h1 id="who">Waiter</h1><p id="ev"></p></header>
+<main><div class="err" id="err"></div><div id="app"><div class="msg">Loading…</div></div></main>
+<script>
+const SB_URL = 'https://wwxqphxhdrhcusvjffka.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eHFwaHhoZHJoY3VzdmpmZmthIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM2MDMxMTYsImV4cCI6MjEwOTE3OTExNn0.Ltw3iL2EeX3E-utG66gRE2r-MtBeNQ1IJEhpy4mY730';
+const API = SB_URL.replace(/\/$/, '') + '/rest/v1/rpc/';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const token = (new URLSearchParams(location.search).get('w') || '').trim();
+const hhmm = t => { try { return new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }); } catch (e) { return ''; } };
+const label = s => s.spare ? 'Spare ' + (s.seat_no - 100) : 'Seat ' + s.seat_no;
+let data = null, filter = 'todo', known = null, fresh = new Set(), busy = false;
+
+async function rpc(fn, args) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(API + fn, { method: 'POST', cache: 'no-store', signal: ctl.signal,
+      headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+    if (!r.ok) throw new Error('Server answered ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+function ping() {
+  try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(a.destination); g.gain.value = .15; o.start(); o.stop(a.currentTime + .25); } catch (e) { /* blocked until first tap */ }
+}
+async function refresh() {
+  if (!token) { $('#app').innerHTML = '<div class="msg">This link is not complete. Please scan your waiter QR code again.</div>'; return; }
+  try {
+    const d = await rpc('food_waiter_view', { p_token: token });
+    $('#net').hidden = true; $('#err').textContent = '';
+    if (!d || !d.ok) { data = null; $('#app').innerHTML = '<div class="msg">' + esc((d && d.message) || 'This link is not active.') + '</div>'; return; }
+    const refs = new Set(); d.tables.forEach(t => t.seats.forEach(s => { if (s.ref) refs.add(s.ref); }));
+    if (known) { let any = false; refs.forEach(r => { if (!known.has(r)) { fresh.add(r); any = true; } }); if (any) ping(); }
+    known = refs; data = d;
+    $('#who').textContent = d.waiter; $('#ev').textContent = d.event || '';
+    if (!busy) render();
+  } catch (e) { $('#net').hidden = false; }
+}
+function render() {
+  if (!data) return;
+  let todo = 0, done = 0, waiting = 0;
+  data.tables.forEach(t => t.seats.forEach(s => { if (!s.ref) { if (!s.spare) waiting++; } else if (s.status === 'cancelled') { } else if (s.delivered_at) done++; else todo++; }));
+  const show = s => s.ref && s.status !== 'cancelled' && (filter === 'all' || (filter === 'todo' ? !s.delivered_at : !!s.delivered_at));
+  let h = `<div class="sum"><div class="hl"><b>${todo}</b><small>To deliver</small></div><div><b>${done}</b><small>Delivered</small></div><div><b>${waiting}</b><small>Not ordered</small></div></div>
+    <div class="tabs"><button class="${filter === 'todo' ? 'on' : ''}" data-f="todo">To deliver</button><button class="${filter === 'done' ? 'on' : ''}" data-f="done">Delivered</button><button class="${filter === 'all' ? 'on' : ''}" data-f="all">All</button></div>`;
+  h += data.tables.map(t => {
+    const rows = t.seats.filter(show), nots = t.seats.filter(s => !s.ref && !s.spare).map(label);
+    const left = t.seats.filter(s => s.ref && s.status !== 'cancelled' && !s.delivered_at).length;
+    return `<div class="tb"><div class="th"><span>${esc(t.name || 'Table ' + t.no)}</span><small>${left} to deliver</small></div>
+      ${rows.map(s => `<div class="o${s.delivered_at ? ' done' : ''}${fresh.has(s.ref) && !s.delivered_at ? ' new' : ''}"><div class="sn">${esc(label(s))}</div>
+        <div><div class="nm">${esc(s.name)}</div><small>${(s.items || []).map(i => esc(i.name)).join(' \u00b7 ')}</small>${s.note ? `<small><i>Note: ${esc(s.note)}</i></small>` : ''}
+        <div class="row">${s.status === 'served' ? '<span class="pill ok">Ready / served by kitchen</span>' : s.status === 'preparing' ? '<span class="pill">Preparing</span>' : '<span class="pill warn">In the kitchen</span>'}
+        <small style="display:inline">${esc(s.ref)} \u00b7 ${esc(hhmm(s.at))}</small></div>
+        <div class="row">${s.delivered_at ? `<button class="go undo" data-s="${esc(s.id)}" data-d="0">Undo</button><span class="pill ok">Delivered ${esc(hhmm(s.delivered_at))}</span>` : `<button class="go" data-s="${esc(s.id)}" data-d="1">\u2713 Delivered</button>`}</div></div></div>`).join('') || '<div class="wait">Nothing here.</div>'}
+      ${nots.length && filter !== 'done' ? `<div class="wait">Not ordered yet: ${esc(nots.join(', '))}</div>` : ''}</div>`;
+  }).join('') || '<div class="msg">No tables have been given to you yet. Please ask the planner.</div>';
+  $('#app').innerHTML = h;
+}
+$('#app').addEventListener('click', async e => {
+  const f = e.target.closest('[data-f]'); if (f) { filter = f.dataset.f; return render(); }
+  const b = e.target.closest('[data-s]'); if (!b || busy) return;
+  const id = b.dataset.s, on = b.dataset.d === '1';
+  let seat = null; data.tables.forEach(t => t.seats.forEach(s => { if (s.id === id) seat = s; }));
+  if (!seat) return;
+  const old = seat.delivered_at; seat.delivered_at = on ? new Date().toISOString() : null; fresh.delete(seat.ref); busy = true; render();
+  try { const r = await rpc('food_waiter_deliver', { p_token: token, p_seat: id, p_done: on }); if (!r || !r.ok) throw new Error('not saved'); }
+  catch (x) { seat.delivered_at = old; $('#err').textContent = 'Could not save. Check your signal and try again.'; }
+  busy = false; render();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 9000 + Math.random() * 3000);
+</script></body></html>
