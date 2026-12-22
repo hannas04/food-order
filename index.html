@@ -89,6 +89,15 @@ const slug = (qs.get('e') || '').trim();
 const photo = p => p ? SB_URL.replace(/\/$/, '') + '/storage/v1/object/public/food-photos/' + String(p).split('/').map(encodeURIComponent).join('/') : '';
 const app = $('#app'), dock = $('#dock');
 let menu = null, tbl = null, name = '', seatCode = clean(qs.get('k')), picked = new Map(), busy = false, pollTimer = 0, curStep = '', waitingId = null, Q = [];
+const linkCode = clean(qs.get('k'));      // seat code from the scanned QR; there is no box to change it
+const ONE_SEAT_PER_PHONE = true;          // a phone that has ordered for one seat cannot order for another
+const PK = () => 'fo-mine-v1-' + slug;
+function phoneHasOtherSeat() {
+  if (!ONE_SEAT_PER_PHONE) return false;
+  if (Q.some(x => x.code !== linkCode && ['queued', 'sending', 'unsure'].includes(x.state))) return true;
+  const m = LS.get(PK());
+  return !!(m && m.code !== linkCode && Date.now() - m.t < 12 * 3600000);
+}
 
 function fail(t) { dock.hidden = true; app.innerHTML = '<div class="card" style="text-align:center">' + esc(t) + '</div>'; }
 
@@ -186,9 +195,12 @@ async function loadFirst(n) {
 }
 
 /* ---------- step 1: seat code and name ---------- */
+/* ---------- step 1: name only (the seat comes from the QR) ---------- */
 const seatName = d => d && d.seat_no ? (d.spare ? 'Spare seat ' + (d.seat_no - 100) : 'Seat ' + d.seat_no) : '';
 function stepWho(err) {
   curStep = 'who'; dock.hidden = true; picked = new Map(); clearTimeout(pollTimer);
+  seatCode = linkCode;
+  if (linkCode.length < 8) return fail('Please scan the QR code on your own seat card to order.');
   if (!menu.open) {
     app.innerHTML = '<div class="card" style="text-align:center"><b>Food ordering is not open yet.</b><p class="hint" style="margin-top:6px">Please check again a little later. This page checks by itself.</p><button class="btn line" id="chk" type="button" style="margin-top:8px">Check now</button></div>';
     $('#chk').onclick = async () => { await refreshMenu(); if (menu.open) stepWho(); };
@@ -196,33 +208,42 @@ function stepWho(err) {
     return;
   }
   if (!menu.items.length) { app.innerHTML = '<div class="card" style="text-align:center">The menu is not ready yet. Please check again soon.</div>'; return; }
+  if (phoneHasOtherSeat()) return fail('This phone has already ordered for another seat. Each guest orders from the card at their own seat.');
+
   app.innerHTML = `<form class="card" id="who">
-    <div class="field"><label for="sc">Your seat code (printed on your seat card)</label><input id="sc" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. 7F3A2-91C0D" value="${esc(seatCode)}" required></div>
+    <div class="info" id="seatBox"><b>Your seat</b><span>Taken from the QR you scanned.</span></div>
     <div class="field"><label for="nm">Your name</label><input id="nm" maxlength="60" autocomplete="name" placeholder="Your full name" value="${esc(name)}" required></div>
     <div class="err" id="err">${esc(err || '')}</div>
     <button class="btn" type="submit">Continue</button></form>
-    <p class="hint" style="text-align:center">Scan the QR on your own seat card, or type the code on it. Each seat orders for itself only.</p>`;
+    <p class="hint" style="text-align:center">Not your seat? Scan the card at your own seat.</p>`;
+
+  const showSeat = d => {
+    const box = $('#seatBox');
+    if (box && d && d.seat_no) box.innerHTML = `<b>${esc(d.table_name)} · ${esc(seatName(d))}</b><span>This order is for this seat only.</span>`;
+  };
+  const saved = LS.get(SK(linkCode)); if (saved) showSeat(saved.data);
+  rpc('food_public_seat', { p_slug: slug, p_code: linkCode }, { timeout: 8000 }).then(d => { if (d && d.ok) showSeat(d); }).catch(() => {});
+
   $('#who').onsubmit = async e => {
     e.preventDefault();
-    const code = clean($('#sc').value), nm = $('#nm').value.trim().replace(/\s+/g, ' ');
-    if (code.length < 8) return ($('#err').textContent = 'Please type the code on your seat card.');
+    const nm = $('#nm').value.trim().replace(/\s+/g, ' ');
     if (nm.length < 2) return ($('#err').textContent = 'Please type your name.');
     const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…'; $('#err').textContent = '';
-    name = nm; seatCode = code;
+    name = nm;
     const reset = m => { $('#err').textContent = m; b.disabled = false; b.textContent = 'Continue'; };
     try {
-      const data = await rpc('food_public_seat', { p_slug: slug, p_code: code }, { timeout: 8000, retries: 2 });
-      if (!data || !data.ok) return reset((data && data.message) || 'That seat code is not valid.');
-      if (data.seat_used) {                                         // this seat already ordered: show its order (status page)
+      const data = await rpc('food_public_seat', { p_slug: slug, p_code: linkCode }, { timeout: 8000, retries: 2 });
+      if (!data || !data.ok) return reset((data && data.message) || 'This seat card is not valid. Please ask an usher.');
+      if (data.seat_used) {                                         // this seat already ordered: show its order
         if (data.order && data.order.ref) { name = data.seat_name || name; return done(data.order); }
         return reset('This seat has already ordered. If this is a mistake, please ask an usher.');
       }
-      tbl = data; LS.set(SK(code), { t: Date.now(), data });
+      tbl = data; LS.set(SK(linkCode), { t: Date.now(), data });
       if (!data.open) { menu.open = false; return stepWho(); }
       stepMenu();
     } catch (x) {
       if (x.server && x.status < 500 && x.status !== 429) return reset(x.message);
-      const c = LS.get(SK(code));                                   // no signal: use what we saw before, or carry on unchecked
+      const c = LS.get(SK(linkCode));                               // no signal: use what we saw before
       tbl = c && c.data ? Object.assign({}, c.data, { stale: true }) : { ok: true, table_name: 'Your table', side: '', vendor: '', unchecked: true };
       stepMenu();
     }
@@ -246,7 +267,7 @@ function stepMenu(err) {
         <span class="ph">${i.photo ? `<img loading="lazy" decoding="async" width="84" height="84" alt="" src="${esc(photo(i.photo))}" onerror="this.remove()">` : '\u{1F37D}'}</span>
         <span><b>${esc(i.name)}</b>${i.desc ? `<small>${esc(i.desc)}</small>` : ''}</span><span class="tick">\u2713</span></button>`).join('')).join('') +
     `<div class="card" style="margin-top:16px"><label for="note">Note for the kitchen (optional)</label><textarea id="note" rows="2" maxlength="150" placeholder="e.g. no pepper">${esc(note)}</textarea></div>
-     <div class="err" id="err">${esc(err || '')}</div><button class="btn line" id="back" type="button" style="margin-bottom:10px">Change seat code or name</button>`;
+     <div class="err" id="err">${esc(err || '')}</div><button class="btn line" id="back" type="button" style="margin-bottom:10px">Change my name</button>`;
   $('#back').onclick = () => stepWho();
   app.querySelectorAll('.item').forEach(b => b.onclick = () => toggle(b));
   dock.hidden = false; $('#dockBtn').onclick = send; sync();
@@ -284,7 +305,7 @@ async function attempt(e) {
   e.state = 'sending'; e.tries = (e.tries || 0) + 1; saveQ();
   try {
     const d = await rpc('food_public_order_seat', { p_slug: e.slug, p_code: e.code, p_name: e.name, p_items: e.items, p_note: e.note }, { timeout: 15000, retries: 0 });
-    if (d && d.ok) { e.state = 'sent'; e.res = d; e.msg = ''; saveQ(); return 'sent'; }
+        if (d && d.ok) { e.state = 'sent'; e.res = d; e.msg = ''; saveQ(); LS.set(PK(), { code: e.code, t: Date.now() }); return 'sent'; }
     e.state = 'failed'; e.code2 = (d && d.error) || ''; e.msg = (d && d.message) || 'We could not place your order.'; saveQ(); return 'rejected';
   } catch (err) {
     if (err.server) {
@@ -391,9 +412,7 @@ function done(o) {
   app.innerHTML = `<div class="card done"><div class="big">\u2713</div><b style="font-size:1.1rem">Order received${first ? ', ' + esc(first) : ''}!</b>
     <div class="ref">${esc(o.ref)}</div><ul>${(o.items || []).map(i => `<li>${esc(i.name)}</li>`).join('')}</ul>
     <p>${esc(o.table_name)}${o.vendor ? ' · Served by ' + esc(o.vendor) : ''}</p><p style="margin:12px 0"><span class="pill" id="st">Sent to the kitchen</span></p>
-    <p class="hint">Keep this reference. Your food will be brought to your seat.</p></div>
-    <button class="btn line" id="again" type="button">Use a different seat code</button>`;
-  $('#again').onclick = () => { clearTimeout(pollTimer); name = ''; seatCode = ''; stepWho(); };
+        <p class="hint">Keep this reference. Your food will be brought to your seat.</p></div>`;
   const L = { new: ['Sent to the kitchen', ''], preparing: ['Being prepared', ''], served: ['Served. Enjoy!', 'ok'], cancelled: ['Cancelled', 'bad'] };
   let n = 0;
   const check = async () => {

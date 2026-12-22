@@ -3,7 +3,7 @@
    - The page: network first (3.5 s), then the saved copy.
    - Fonts, scripts, food photos: saved copy first, refreshed quietly in the background.
    - Supabase data calls (menu, table, orders, status) are NEVER cached or touched. */
-const CACHE = 'food-sw-v1';
+const CACHE = 'food-sw-v2';
 const MAX_ENTRIES = 160;
 
 self.addEventListener('install', e => {
