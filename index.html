@@ -90,10 +90,17 @@ const photo = p => p ? SB_URL.replace(/\/$/, '') + '/storage/v1/object/public/fo
 const app = $('#app'), dock = $('#dock');
 let menu = null, tbl = null, name = '', seatCode = clean(qs.get('k')), picked = new Map(), busy = false, pollTimer = 0, curStep = '', waitingId = null, Q = [];
 const linkCode = clean(qs.get('k'));      // seat code from the scanned QR; there is no box to change it
-const ONE_SEAT_PER_PHONE = true;          // a phone that has ordered for one seat cannot order for another
+const MS = () => 'fo-multi-v1-' + slug;
+let multiSeat = LS.get(MS()) !== false;   // set by the planner: may one phone order for several seats?
+async function loadRule() {
+  try {
+    const v = await rpc('food_phone_multi', { p_slug: slug }, { timeout: 6000, retries: 1 });
+    multiSeat = v !== false; LS.set(MS(), multiSeat);
+  } catch (e) { /* no signal: keep the last saved rule */ }
+}
 const PK = () => 'fo-mine-v1-' + slug;
 function phoneHasOtherSeat() {
-  if (!ONE_SEAT_PER_PHONE) return false;
+  if (multiSeat) return false;
   if (Q.some(x => x.code !== linkCode && ['queued', 'sending', 'unsure'].includes(x.state))) return true;
   const m = LS.get(PK());
   return !!(m && m.code !== linkCode && Date.now() - m.t < 12 * 3600000);
@@ -208,7 +215,7 @@ function stepWho(err) {
     return;
   }
   if (!menu.items.length) { app.innerHTML = '<div class="card" style="text-align:center">The menu is not ready yet. Please check again soon.</div>'; return; }
-  if (phoneHasOtherSeat()) return fail('This phone has already ordered for another seat. Each guest orders from the card at their own seat.');
+
 
   app.innerHTML = `<form class="card" id="who">
     <div class="info" id="seatBox"><b>Your seat</b><span>Taken from the QR you scanned.</span></div>
@@ -231,6 +238,8 @@ function stepWho(err) {
     const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…'; $('#err').textContent = '';
     name = nm;
     const reset = m => { $('#err').textContent = m; b.disabled = false; b.textContent = 'Continue'; };
+        await loadRule();
+    if (phoneHasOtherSeat()) return reset('This phone has already ordered for another seat. Please ask an usher.');
     try {
       const data = await rpc('food_public_seat', { p_slug: slug, p_code: linkCode }, { timeout: 8000, retries: 2 });
       if (!data || !data.ok) return reset((data && data.message) || 'This seat card is not valid. Please ask an usher.');
