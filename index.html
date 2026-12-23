@@ -101,9 +101,9 @@ async function loadRule() {
 const PK = () => 'fo-mine-v1-' + slug;
 function phoneHasOtherSeat() {
   if (multiSeat) return false;
-  if (Q.some(x => x.code !== linkCode && ['queued', 'sending', 'unsure'].includes(x.state))) return true;
+  if (Q.some(x => x.code !== seatCode && ['queued', 'sending', 'unsure'].includes(x.state))) return true;
   const m = LS.get(PK());
-  return !!(m && m.code !== linkCode && Date.now() - m.t < 12 * 3600000);
+  return !!(m && m.code !== seatCode && Date.now() - m.t < 12 * 3600000);
 }
 
 function fail(t) { dock.hidden = true; app.innerHTML = '<div class="card" style="text-align:center">' + esc(t) + '</div>'; }
@@ -200,14 +200,20 @@ async function loadFirst(n) {
     $('#retry').onclick = again; setTimeout(again, jit(4000, 4000) * Math.min(3, 1 + n * 0.3));
   }
 }
-
-/* ---------- step 1: seat code and name ---------- */
-/* ---------- step 1: name only (the seat comes from the QR) ---------- */
+/* ---------- step 1: Food only = seat code + seat number. Seating events = name ---------- */
 const seatName = d => d && d.seat_no ? (d.spare ? 'Spare seat ' + (d.seat_no - 100) : 'Seat ' + d.seat_no) : '';
+const NK = () => 'fo-needseat-v1-' + slug;
+let needSeat = LS.get(NK());                 // true = RSVP + Food only, false = seating event, null = not known yet
+async function loadSeatRule() {
+  try {
+    const v = await rpc('food_need_seat_no', { p_slug: slug }, { timeout: 6000, retries: 1 });
+    needSeat = v === true; LS.set(NK(), needSeat);
+  } catch (e) { /* no signal: keep the last saved answer */ }
+}
+
 function stepWho(err) {
   curStep = 'who'; dock.hidden = true; picked = new Map(); clearTimeout(pollTimer);
   seatCode = linkCode;
-  if (linkCode.length < 8) return fail('Please scan the QR code on your own seat card to order.');
   if (!menu.open) {
     app.innerHTML = '<div class="card" style="text-align:center"><b>Food ordering is not open yet.</b><p class="hint" style="margin-top:6px">Please check again a little later. This page checks by itself.</p><button class="btn line" id="chk" type="button" style="margin-top:8px">Check now</button></div>';
     $('#chk').onclick = async () => { await refreshMenu(); if (menu.open) stepWho(); };
@@ -216,43 +222,64 @@ function stepWho(err) {
   }
   if (!menu.items.length) { app.innerHTML = '<div class="card" style="text-align:center">The menu is not ready yet. Please check again soon.</div>'; return; }
 
-
   app.innerHTML = `<form class="card" id="who">
-    <div class="info" id="seatBox"><b>Your seat</b><span>Taken from the QR you scanned.</span></div>
-    <div class="field"><label for="nm">Your name</label><input id="nm" maxlength="60" autocomplete="name" placeholder="Your full name" value="${esc(name)}" required></div>
+    <div class="field" id="scBox" hidden><label for="sc">Seat code on this card</label><input id="sc" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. 7F3A2-91C0D"></div>
+    <div class="field" id="snBox" hidden><label for="sn">Seat number on this card</label><input id="sn" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="Type the number only"></div>
+    <div class="field" id="nmBox" hidden><label for="nm">Your name</label><input id="nm" maxlength="60" autocomplete="name" placeholder="Your full name" value="${needSeat ? '' : esc(name)}"></div>
     <div class="err" id="err">${esc(err || '')}</div>
     <button class="btn" type="submit">Continue</button></form>
-    <p class="hint" style="text-align:center">Not your seat? Scan the card at your own seat.</p>`;
+    <p class="hint" style="text-align:center">Use the seat card you are ordering for.</p>`;
 
-  const showSeat = d => {
-    const box = $('#seatBox');
-    if (box && d && d.seat_no) box.innerHTML = `<b>${esc(d.table_name)} · ${esc(seatName(d))}</b><span>This order is for this seat only.</span>`;
+  const paint = () => {
+    if (!$('#scBox')) return;
+    $('#scBox').hidden = $('#snBox').hidden = needSeat !== true;
+    $('#nmBox').hidden = needSeat !== false;
   };
-  const saved = LS.get(SK(linkCode)); if (saved) showSeat(saved.data);
-  rpc('food_public_seat', { p_slug: slug, p_code: linkCode }, { timeout: 8000 }).then(d => { if (d && d.ok) showSeat(d); }).catch(() => {});
+  paint(); loadSeatRule().then(paint);
 
   $('#who').onsubmit = async e => {
     e.preventDefault();
-    const nm = $('#nm').value.trim().replace(/\s+/g, ' ');
-    if (nm.length < 2) return ($('#err').textContent = 'Please type your name.');
     const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…'; $('#err').textContent = '';
-    name = nm;
     const reset = m => { $('#err').textContent = m; b.disabled = false; b.textContent = 'Continue'; };
-        await loadRule();
+
+    await loadSeatRule(); paint();
+    if (needSeat === null) return reset('We cannot check your seat yet. Please check your signal and try again.');
+
+    let code = linkCode, typed = '';
+    if (needSeat) {                                                 // Food only: code + seat number
+      code = clean($('#sc').value); typed = $('#sn').value.replace(/\D/g, '');
+      if (code.length < 8) return reset('Please type the seat code on your card.');
+      if (!typed) return reset('Please type the seat number on your card.');
+      if (linkCode && code !== linkCode) return reset('That code does not belong to the card you scanned.');
+    } else {                                                        // seating events: name only
+      if (linkCode.length < 8) return reset('Please scan the QR code on your seat card.');
+      name = $('#nm').value.trim().replace(/\s+/g, ' ');
+      if (name.length < 2) return reset('Please type your name.');
+    }
+    seatCode = code;
+    const wrongSeat = d => needSeat && +typed !== (d.spare ? d.seat_no - 100 : +d.seat_no);
+    const WRONG = 'The seat number does not match this seat code.';
+
+    await loadRule();
     if (phoneHasOtherSeat()) return reset('This phone has already ordered for another seat. Please ask an usher.');
     try {
-      const data = await rpc('food_public_seat', { p_slug: slug, p_code: linkCode }, { timeout: 8000, retries: 2 });
-      if (!data || !data.ok) return reset((data && data.message) || 'This seat card is not valid. Please ask an usher.');
-      if (data.seat_used) {                                         // this seat already ordered: show its order
+      const data = await rpc('food_public_seat', { p_slug: slug, p_code: code }, { timeout: 8000, retries: 2 });
+      if (!data || !data.ok) return reset((data && data.message) || 'That seat code is not valid.');
+      if (wrongSeat(data)) return reset(WRONG);
+      if (needSeat) name = seatName(data);                          // the order is filed under the seat
+      if (data.seat_used) {
         if (data.order && data.order.ref) { name = data.seat_name || name; return done(data.order); }
         return reset('This seat has already ordered. If this is a mistake, please ask an usher.');
       }
-      tbl = data; LS.set(SK(linkCode), { t: Date.now(), data });
+      tbl = data; LS.set(SK(code), { t: Date.now(), data });
       if (!data.open) { menu.open = false; return stepWho(); }
       stepMenu();
     } catch (x) {
       if (x.server && x.status < 500 && x.status !== 429) return reset(x.message);
-      const c = LS.get(SK(linkCode));                               // no signal: use what we saw before
+      const c = LS.get(SK(code));                                   // no signal: use what we saw before
+      if (needSeat && !(c && c.data)) return reset('We cannot check your seat. Please check your signal and try again.');
+      if (c && c.data && wrongSeat(c.data)) return reset(WRONG);
+      if (needSeat) name = seatName(c.data);
       tbl = c && c.data ? Object.assign({}, c.data, { stale: true }) : { ok: true, table_name: 'Your table', side: '', vendor: '', unchecked: true };
       stepMenu();
     }
@@ -270,13 +297,13 @@ function stepMenu(err) {
   const known = new Set(menu.categories.map(c => c.id)), other = menu.items.filter(i => !known.has(i.cat));
   if (other.length) cats.push({ c: { id: '', name: 'Other', max: 1 }, items: other });
   const note = ($('#note') || {}).value || '';
-  app.innerHTML = tableCard() + `<p class="hint">Hello <b>${esc(name)}</b>, choose your meal below.</p>` +
+  app.innerHTML = tableCard() + `<p class="hint">${needSeat ? 'Choose your meal below.' : 'Hello <b>' + esc(name) + '</b>, choose your meal below.'}</p>` +
     cats.map(({ c, items }) => `<h2>${esc(c.name)}</h2><p class="hint">${c.req ? '<b>Required.</b> ' : ''}Pick ${c.max > 1 ? 'up to ' + c.max : '1'}</p>` +
       items.map(i => `<button type="button" class="item" data-id="${esc(i.id)}" data-cat="${esc(i.cat)}" data-max="${c.max || 1}">
         <span class="ph">${i.photo ? `<img loading="lazy" decoding="async" width="84" height="84" alt="" src="${esc(photo(i.photo))}" onerror="this.remove()">` : '\u{1F37D}'}</span>
         <span><b>${esc(i.name)}</b>${i.desc ? `<small>${esc(i.desc)}</small>` : ''}</span><span class="tick">\u2713</span></button>`).join('')).join('') +
     `<div class="card" style="margin-top:16px"><label for="note">Note for the kitchen (optional)</label><textarea id="note" rows="2" maxlength="150" placeholder="e.g. no pepper">${esc(note)}</textarea></div>
-     <div class="err" id="err">${esc(err || '')}</div><button class="btn line" id="back" type="button" style="margin-bottom:10px">Change my name</button>`;
+     <div class="err" id="err">${esc(err || '')}</div><button class="btn line" id="back" type="button" style="margin-bottom:10px">Go back</button>`;
   $('#back').onclick = () => stepWho();
   app.querySelectorAll('.item').forEach(b => b.onclick = () => toggle(b));
   dock.hidden = false; $('#dockBtn').onclick = send; sync();
@@ -387,7 +414,7 @@ function onQAction(ev) {
 }
 function showWaiting(e) {
   curStep = 'waiting'; dock.hidden = true;
-  app.innerHTML = `<div class="card done"><div class="big wait">\u23F3</div><b style="font-size:1.1rem">Your order is saved, ${esc(name.split(' ')[0] || '')}.</b>
+  app.innerHTML = `<div class="card done"><div class="big wait">\u23F3</div><b style="font-size:1.1rem">Your order is saved${needSeat ? '' : ', ' + esc(name.split(' ')[0] || '')}.</b>
     <p class="hint" style="margin-top:8px">${e.state === 'unsure' ? 'We are confirming it with the kitchen. Please keep this page open.' : 'It will be sent by itself when the signal is good. Keep this page open (you can lock your phone).'}</p>
     <ul>${(e.names || itemNames(e.items)).map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>
     ${e.state === 'queued' ? '<button class="btn line" id="nowBtn" type="button">Try to send now</button>' : ''}`;
@@ -417,7 +444,7 @@ async function send() {
 }
 function done(o) {
   curStep = 'done'; dock.hidden = true; clearTimeout(pollTimer);
-  const first = (name.split(' ')[0]) || '';
+  const first = needSeat ? '' : (name.split(' ')[0] || '');
   app.innerHTML = `<div class="card done"><div class="big">\u2713</div><b style="font-size:1.1rem">Order received${first ? ', ' + esc(first) : ''}!</b>
     <div class="ref">${esc(o.ref)}</div><ul>${(o.items || []).map(i => `<li>${esc(i.name)}</li>`).join('')}</ul>
     <p>${esc(o.table_name)}${o.vendor ? ' · Served by ' + esc(o.vendor) : ''}</p><p style="margin:12px 0"><span class="pill" id="st">Sent to the kitchen</span></p>
